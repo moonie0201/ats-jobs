@@ -237,6 +237,26 @@ async def test_seven_consecutive_failures_flag_the_company_stale(stub_fetch):
     assert (await run.store.state(bucket))["companies"]["lever:gone"]["stale"] is True
 
 
+async def test_a_board_already_stale_that_still_404s_is_known_dead_not_failed(stub_fetch):
+    """2026-12: ~4% of every provider's watchlist is dead boards; counting them failed
+    tripped the 5% rule on every shard every day. Only an already-stale `not_found` is
+    `known_dead`; a first 404 or a timeout on a stale board still counts as a failure."""
+    gone, fresh = bucket_of("lever", "gone"), bucket_of("lever", "fresh")
+    slow = bucket_of("lever", "slow")
+    rows = {
+        "lever:gone": {"consecutive_failures": 30, "stale": True, "jobs": {}},
+        "lever:fresh": {"consecutive_failures": 0, "jobs": {}},
+        "lever:slow": {"consecutive_failures": 9, "stale": True, "jobs": {}},
+    }
+    for bucket, key in ((gone, "lever:gone"), (fresh, "lever:fresh"), (slow, "lever:slow")):
+        run = make_run(HistoryStore(FakeStore({state_key(bucket): encode(
+            {"as_of": YESTERDAY, "companies": {key: rows[key]}})})))
+        name = key.split(":")[1]
+        stub_fetch({name: (None, "timeout" if name == "slow" else "not_found")})
+        await snap.process_bucket(bucket, [entry("lever", name)], None, run)
+        assert run.statuses["known_dead"] == (1 if name == "gone" else 0), name
+
+
 async def test_an_empty_board_needs_two_consecutive_runs_before_removals_fire(stub_fetch, client):
     bucket = bucket_of("greenhouse", "acme")
     before = {

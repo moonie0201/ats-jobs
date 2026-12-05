@@ -340,9 +340,52 @@ async def test_fetch_307_on_both_hosts_is_not_found(client: Client):
     """§5.12: 307 is `not_found` with no retry — one call per host, then done."""
     de = respx.get(DE_URL).mock(return_value=httpx.Response(307, headers={"location": "/"}))
     com = respx.get(COM_URL).mock(return_value=httpx.Response(404))
+    sj = respx.get(url__regex=r"/search\.json$").mock(return_value=httpx.Response(404))
     with pytest.raises(NotFound):
         await fetch(SAMPLE_REF, client, OPTIONS)
-    assert (de.call_count, com.call_count) == (1, 1)
+    assert (de.call_count, com.call_count, sj.call_count) == (1, 1, 2)
+
+
+SEARCH_JSON = [
+    {"id": 2401027, "name": "Inside Sales Associate (m/f/d)",
+     "employment_type": "Permanent employee", "seniority": "Entry level",
+     "keywords": "", "description": "", "office": "Berlin",
+     "offices": ["Berlin", "Munich"], "schedule": "Full-time", "category": "Levels 1-4",
+     "department": "Host Relations", "subcompany": ""},
+]
+
+
+@respx.mock
+async def test_xml_feed_off_falls_back_to_search_json(client: Client):
+    """2026-12: live boards with the XML feed disabled 404 on /xml but serve /search.json.
+
+    Before this fallback 770 of 2,080 watched Personio boards were reported `not_found`
+    every day, which tipped every history-snapshot shard over its 5% failure rule.
+    """
+    respx.get(DE_URL).mock(return_value=httpx.Response(404))
+    respx.get(COM_URL).mock(return_value=httpx.Response(404))
+    sj = respx.get("https://personio.jobs.personio.de/search.json").mock(
+        return_value=httpx.Response(200, json=SEARCH_JSON)
+    )
+    rows = await fetch(SAMPLE_REF, client, OPTIONS)
+    assert sj.call_count == 1 and len(rows) == 1
+    row = rows[0]
+    assert row.url == "https://personio.jobs.personio.de/job/2401027"
+    assert row.title == "Inside Sales Associate (m/f/d)"
+    assert row.department == "Host Relations"
+    assert row.company == "personio"  # empty subcompany falls back to the slug
+
+
+@respx.mock
+async def test_search_json_that_is_not_json_is_parse_error(client: Client):
+    """A 200 HTML page from /search.json (old career-site versions) is `parse_error`, not ok."""
+    respx.get(DE_URL).mock(return_value=httpx.Response(404))
+    respx.get(COM_URL).mock(return_value=httpx.Response(404))
+    respx.get("https://personio.jobs.personio.de/search.json").mock(
+        return_value=httpx.Response(200, text="<!DOCTYPE html><title>Page Not Found</title>")
+    )
+    with pytest.raises(ParseError):
+        await fetch(SAMPLE_REF, client, OPTIONS)
 
 
 @respx.mock

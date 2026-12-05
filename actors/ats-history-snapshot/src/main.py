@@ -617,6 +617,11 @@ async def process_bucket(bucket: int, entries: list[dict], client: Any, run: Run
         if jobs is None:
             # §7.4 row 1: keep the previous state untouched, count the failure, emit
             # nothing. A network blip must never look like a mass layoff.
+            if status == "not_found" and prev.get("stale"):
+                # A board already `stale` that still 404s is gone, not degraded today. Kept
+                # out of the 5% rule: ~4% of every provider's watchlist is dead boards, so
+                # counting them failed every shard every day from 2026-11-04 on.
+                run.statuses["known_dead"] += 1
             failures = int(prev.get("consecutive_failures") or 0) + 1
             companies[key] = {
                 **prev,
@@ -865,11 +870,12 @@ async def main() -> None:
         removed = sum(1 for e in run.events if e["ev"] == "removed")
         changed = len(run.events) - added - removed
         failed = run.companies_done - run.statuses["ok"]
+        dead = run.statuses["known_dead"]
         line = (
             f"shard={cfg['shard']}/{cfg['shardCount']} d={today} "
             f"buckets={run.buckets_done}(+{run.buckets_skipped} done) "
             f"companies={run.companies_done} ok={run.statuses['ok']} failed={failed} "
-            f"events={len(run.events)} (+{added}/-{removed}/~{changed}) "
+            f"(dead={dead}) events={len(run.events)} (+{added}/-{removed}/~{changed}) "
             f"open={sum(c['open'] for c in run.counts)} "
             f"dept={run.statuses['gh_dept']}/{run.statuses['gh_jobs']}gh "
             f"verify={run.statuses['verify_gone']}gone/{run.statuses['verify_live']}live/"
@@ -880,7 +886,7 @@ async def main() -> None:
         Actor.log.info(line)
         await Actor.set_status_message(line)
 
-        if should_fail(run.stopped, run.companies_done, failed):
+        if should_fail(run.stopped, run.companies_done - dead, failed - dead):
             await Actor.fail(status_message=line)
 
 

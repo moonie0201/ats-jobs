@@ -55,6 +55,32 @@ def list_url(slug: str, host: str = "de") -> str:
     return f"https://{slug}.jobs.personio.{host}/xml"
 
 
+def search_url(slug: str, host: str = "de") -> str:
+    """The career page's own JSON. Boards that switched their XML feed off still serve it."""
+    return f"https://{slug}.jobs.personio.{host}/search.json"
+
+
+def from_search_json(item: dict[str, Any]) -> dict[str, Any]:
+    """One `/search.json` row -> the `<position>` dict shape :func:`to_record` reads.
+
+    The JSON carries no `createdAt` and no ad body, so those stay null; every other field
+    the XML has is there under a snake_case name.
+    """
+    offices = [o for o in (item.get("offices") or []) if o and o != item.get("office")]
+    return {
+        "id": str(item["id"]) if item.get("id") is not None else None,
+        "name": item.get("name"),
+        "subcompany": item.get("subcompany") or None,
+        "office": item.get("office"),
+        "additionalOffices": offices,
+        "department": item.get("department") or None,
+        "recruitingCategory": item.get("category") or None,
+        "employmentType": item.get("employment_type"),
+        "seniority": item.get("seniority"),
+        "schedule": item.get("schedule"),
+    }
+
+
 def job_url(slug: str | None, source_id: str | None, host: str = "de") -> str | None:
     """`https://{slug}.jobs.personio.de/job/{id}`, or ``None`` when either half is missing.
 
@@ -239,5 +265,18 @@ async def fetch(
             # A second full-board fetch buys descriptions only. The history snapshot
             # discards them, so under `listOnly` it was paying double ingress for nothing.
             positions = await _fill_empty_bodies(client, ref.slug, host, positions)
+        return [to_record(position, ref, options, host) for position in positions]
+    # Both XML feeds 404: the board may still be live with its XML feed switched off
+    # (2026-12: 770 of 2,080 watched boards, all reported `not_found` every day while
+    # their career pages answered 200). A dead slug 404s here too, so `not_found` stays
+    # accurate for boards that are really gone.
+    for host in HOSTS:
+        try:
+            items = await client.get_json(search_url(ref.slug, host))
+        except NotFound:
+            continue
+        if not isinstance(items, list):
+            raise ParseError(f"Personio search.json for {ref.slug!r} is not a list")
+        positions = [from_search_json(i) for i in items if isinstance(i, dict)]
         return [to_record(position, ref, options, host) for position in positions]
     raise missing or NotFound(f"no Personio board for {ref.slug!r}")
