@@ -249,8 +249,13 @@ async def test_a_board_already_stale_that_still_404s_is_known_dead_not_failed(st
         "lever:slow": {"consecutive_failures": 9, "stale": True, "jobs": {}},
     }
     for bucket, key in ((gone, "lever:gone"), (fresh, "lever:fresh"), (slow, "lever:slow")):
-        run = make_run(HistoryStore(FakeStore({state_key(bucket): encode(
-            {"as_of": YESTERDAY, "companies": {key: rows[key]}})})))
+        run = make_run(
+            HistoryStore(
+                FakeStore(
+                    {state_key(bucket): encode({"as_of": YESTERDAY, "companies": {key: rows[key]}})}
+                )
+            )
+        )
         name = key.split(":")[1]
         stub_fetch({name: (None, "timeout" if name == "slow" else "not_found")})
         await snap.process_bucket(bucket, [entry("lever", name)], None, run)

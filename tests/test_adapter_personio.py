@@ -347,11 +347,20 @@ async def test_fetch_307_on_both_hosts_is_not_found(client: Client):
 
 
 SEARCH_JSON = [
-    {"id": 2401027, "name": "Inside Sales Associate (m/f/d)",
-     "employment_type": "Permanent employee", "seniority": "Entry level",
-     "keywords": "", "description": "", "office": "Berlin",
-     "offices": ["Berlin", "Munich"], "schedule": "Full-time", "category": "Levels 1-4",
-     "department": "Host Relations", "subcompany": ""},
+    {
+        "id": 2401027,
+        "name": "Inside Sales Associate (m/f/d)",
+        "employment_type": "Permanent employee",
+        "seniority": "Entry level",
+        "keywords": "",
+        "description": "",
+        "office": "Berlin",
+        "offices": ["Berlin", "Munich"],
+        "schedule": "Full-time",
+        "category": "Levels 1-4",
+        "department": "Host Relations",
+        "subcompany": "",
+    },
 ]
 
 
