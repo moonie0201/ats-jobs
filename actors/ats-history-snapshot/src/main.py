@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -145,7 +146,9 @@ COMPANY_BUDGET_SECS = 120.0
 #: §5.12 cap the legal posture in §14/§15 rests on. The cost ceiling is not a substitute:
 #: the wall clock at which it trips depends on the container's memory tier (60 min at
 #: 256 MB), so the stagger needs a guard denominated in seconds.
-RUN_DEADLINE_SECS = 20 * 60
+#: On Apify every minute is billed; on the local runner (scripts/local_snapshot.sh) it is
+#: free, so a heavy removal day can finish verifying instead of stopping at 20 minutes.
+RUN_DEADLINE_SECS = int(os.environ.get("SNAPSHOT_DEADLINE_SECS", 20 * 60))
 
 #: Container pull + `Actor` init + teardown, billed on every run whatever it does.
 #: Measured at ~34 s across the two live runs the cost model was validated against.
