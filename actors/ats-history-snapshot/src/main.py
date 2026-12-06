@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -145,7 +146,9 @@ COMPANY_BUDGET_SECS = 120.0
 #: §5.12 cap the legal posture in §14/§15 rests on. The cost ceiling is not a substitute:
 #: the wall clock at which it trips depends on the container's memory tier (60 min at
 #: 256 MB), so the stagger needs a guard denominated in seconds.
-RUN_DEADLINE_SECS = 20 * 60
+#: On Apify every minute is billed; on the local runner (scripts/local_snapshot.sh) it is
+#: free, so a heavy removal day can finish verifying instead of stopping at 20 minutes.
+RUN_DEADLINE_SECS = int(os.environ.get("SNAPSHOT_DEADLINE_SECS", 20 * 60))
 
 #: Container pull + `Actor` init + teardown, billed on every run whatever it does.
 #: Measured at ~34 s across the two live runs the cost model was validated against.
@@ -617,6 +620,11 @@ async def process_bucket(bucket: int, entries: list[dict], client: Any, run: Run
         if jobs is None:
             # §7.4 row 1: keep the previous state untouched, count the failure, emit
             # nothing. A network blip must never look like a mass layoff.
+            if status == "not_found" and prev.get("stale"):
+                # A board already `stale` that still 404s is gone, not degraded today. Kept
+                # out of the 5% rule: ~4% of every provider's watchlist is dead boards, so
+                # counting them failed every shard every day from 2026-11-04 on.
+                run.statuses["known_dead"] += 1
             failures = int(prev.get("consecutive_failures") or 0) + 1
             companies[key] = {
                 **prev,
@@ -865,11 +873,12 @@ async def main() -> None:
         removed = sum(1 for e in run.events if e["ev"] == "removed")
         changed = len(run.events) - added - removed
         failed = run.companies_done - run.statuses["ok"]
+        dead = run.statuses["known_dead"]
         line = (
             f"shard={cfg['shard']}/{cfg['shardCount']} d={today} "
             f"buckets={run.buckets_done}(+{run.buckets_skipped} done) "
             f"companies={run.companies_done} ok={run.statuses['ok']} failed={failed} "
-            f"events={len(run.events)} (+{added}/-{removed}/~{changed}) "
+            f"(dead={dead}) events={len(run.events)} (+{added}/-{removed}/~{changed}) "
             f"open={sum(c['open'] for c in run.counts)} "
             f"dept={run.statuses['gh_dept']}/{run.statuses['gh_jobs']}gh "
             f"verify={run.statuses['verify_gone']}gone/{run.statuses['verify_live']}live/"
@@ -880,7 +889,7 @@ async def main() -> None:
         Actor.log.info(line)
         await Actor.set_status_message(line)
 
-        if should_fail(run.stopped, run.companies_done, failed):
+        if should_fail(run.stopped, run.companies_done - dead, failed - dead):
             await Actor.fail(status_message=line)
 
 
